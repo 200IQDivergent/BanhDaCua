@@ -233,25 +233,30 @@
       }
     }
 
+    const availableToppings = ALL_TOPPING_KEYS.filter(k => !state.menuConfig.disabledToppings.has(k));
     let only = [];
     let remove = [];
 
     if (draft.mode === "only" && Array.isArray(draft.selected)) {
       const sel = new Set(draft.selected);
-      only = ALL_TOPPING_KEYS.filter(k => sel.has(k) && !state.menuConfig.disabledToppings.has(k));
+      only = availableToppings.filter(k => sel.has(k));
     } else if (draft.mode === "remove" && Array.isArray(draft.selected)) {
       const sel = new Set(draft.selected);
-      remove = ALL_TOPPING_KEYS.filter(k => sel.has(k) && !state.menuConfig.disabledToppings.has(k));
+      remove = availableToppings.filter(k => sel.has(k));
     }
 
-    if (only.length === ALL_TOPPING_KEYS.length || remove.length === ALL_TOPPING_KEYS.length) {
+    if (
+      availableToppings.length === 0 ||
+      only.length === availableToppings.length ||
+      remove.length === availableToppings.length
+    ) {
       only = [];
       remove = [];
-    } else if (only.length > ALL_TOPPING_KEYS.length / 2) {
-      remove = ALL_TOPPING_KEYS.filter(k => !only.includes(k));
+    } else if (only.length > availableToppings.length / 2) {
+      remove = availableToppings.filter(k => !only.includes(k));
       only = [];
-    } else if (remove.length > ALL_TOPPING_KEYS.length / 2) {
-      only = ALL_TOPPING_KEYS.filter(k => !remove.includes(k));
+    } else if (remove.length > availableToppings.length / 2) {
+      only = availableToppings.filter(k => !remove.includes(k));
       remove = [];
     }
 
@@ -898,16 +903,18 @@
     if (!draft) return;
 
     const info = VARIANT_MAP[state.modal.variantId];
-    const availableCount = TOPPINGS.filter(t => !state.menuConfig.disabledToppings.has(t.key)).length;
+    const availableKeys = ALL_TOPPING_KEYS.filter(k => !state.menuConfig.disabledToppings.has(k));
+    const availableCount = availableKeys.length;
+    const activeSelected = (draft.selected || []).filter(k => !state.menuConfig.disabledToppings.has(k));
 
     let smartHintHtml = "";
-    if (draft.mode !== "default" && draft.selected.length > 0) {
-      const count = draft.selected.length;
-      if (count === ALL_TOPPING_KEYS.length) {
-        smartHintHtml = `<div class="smart-convert-hint">Chọn đủ cả 9 món sẽ được hiểu là <strong>bát ${escapeHtml(info.defaultType.toLowerCase())} mặc định</strong>.</div>`;
-      } else if (count > ALL_TOPPING_KEYS.length / 2) {
-        const rest = ALL_TOPPING_KEYS
-          .filter(k => !draft.selected.includes(k))
+    if (draft.mode !== "default" && activeSelected.length > 0 && availableCount > 0) {
+      const count = activeSelected.length;
+      if (count === availableCount) {
+        smartHintHtml = `<div class="smart-convert-hint">Chọn đủ cả ${availableCount} món đang có sẽ được hiểu là <strong>bát ${escapeHtml(info.defaultType.toLowerCase())} mặc định</strong>.</div>`;
+      } else if (count > availableCount / 2) {
+        const rest = availableKeys
+          .filter(k => !activeSelected.includes(k))
           .map(k => TOPPING_LABELS[k]);
         const targetLabel = draft.mode === "only" ? "Không ăn" : "Chỉ ăn";
         smartHintHtml = `<div class="smart-convert-hint">Phiếu bếp sẽ ghi ngắn gọn thành: <strong>${targetLabel}: ${escapeHtml(rest.join(", "))}</strong>.</div>`;
@@ -963,7 +970,7 @@
       <div class="editor-block">
         <div class="editor-label-row">
           <span class="editor-label">1. Chọn topping — Bát ${idx + 1}</span>
-          <span class="editor-hint">${draft.mode === "default" ? `Đủ ${availableCount} món` : `Đã chọn ${draft.selected.length}/${availableCount}`}</span>
+          <span class="editor-hint">${draft.mode === "default" ? `Đủ ${availableCount} món` : `Đã chọn ${activeSelected.length}/${availableCount}`}</span>
         </div>
         <div class="segmented" role="tablist">
           <button type="button" class="seg-btn ${draft.mode === "default" ? "active" : ""}" data-mode="default">Đủ món</button>

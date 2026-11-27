@@ -515,12 +515,15 @@ function normalizeGiaVi(rawGiaVi) {
   return result;
 }
 
-function normalizeBowlCustomization(raw) {
+function normalizeBowlCustomization(raw, disabledToppings = new Set()) {
   if (!raw || typeof raw !== "object") return null;
 
   const source = raw.tuyChinhKhiGui || raw.tuyChinh || raw;
-  let only = normalizeToppingList(source.only);
-  let remove = normalizeToppingList(source.remove);
+  const availableToppings = TOPPINGS.filter(t => !disabledToppings.has(t));
+  const availableSet = new Set(availableToppings);
+
+  let only = normalizeToppingList(source.only).filter(t => availableSet.has(t));
+  let remove = normalizeToppingList(source.remove).filter(t => availableSet.has(t));
   const note = String(source.note || source.ghiChu || "").trim().slice(0, 200);
   const giaVi = normalizeGiaVi(source.giaVi);
 
@@ -528,15 +531,19 @@ function normalizeBowlCustomization(raw) {
   const removeSet = new Set(remove);
   only = only.filter(t => !removeSet.has(t));
 
-  // 9/9 on either side = standard thập cẩm toppings (still preserve giaVi + note!)
-  if (only.length === TOPPINGS.length || remove.length === TOPPINGS.length) {
+  // Selecting all currently available toppings on either side = standard bowl (preserve giaVi + note!)
+  if (
+    availableToppings.length === 0 ||
+    only.length === availableToppings.length ||
+    remove.length === availableToppings.length
+  ) {
     only = [];
     remove = [];
-  } else if (only.length > TOPPINGS.length / 2) {
-    remove = TOPPINGS.filter(t => !only.includes(t));
+  } else if (only.length > availableToppings.length / 2) {
+    remove = availableToppings.filter(t => !only.includes(t));
     only = [];
-  } else if (remove.length > TOPPINGS.length / 2) {
-    only = TOPPINGS.filter(t => !remove.includes(t));
+  } else if (remove.length > availableToppings.length / 2) {
+    only = availableToppings.filter(t => !remove.includes(t));
     remove = [];
   }
 
@@ -552,7 +559,30 @@ function normalizeBowlCustomization(raw) {
   return { only, remove, giaVi, note };
 }
 
-function extractBowls(product) {
+function findSoldOutOnlyToppings(product, disabledToppings) {
+  if (!disabledToppings || disabledToppings.size === 0) return [];
+  const qty = clampQty(product?.soLuong);
+  if (!qty) return [];
+
+  const source = Array.isArray(product?.cacBat)
+    ? product.cacBat
+    : Array.isArray(product?.bats)
+      ? product.bats
+      : [];
+
+  const found = new Set();
+  for (let i = 0; i < qty; i++) {
+    const raw = source[i];
+    if (!raw || typeof raw !== "object") continue;
+    const inner = raw.tuyChinhKhiGui || raw.tuyChinh || raw;
+    for (const t of normalizeToppingList(inner.only)) {
+      if (disabledToppings.has(t)) found.add(t);
+    }
+  }
+  return [...found];
+}
+
+function extractBowls(product, disabledToppings = new Set()) {
   const qty = clampQty(product?.soLuong);
   if (!qty) return [];
 
@@ -564,7 +594,7 @@ function extractBowls(product) {
 
   const bowls = [];
   for (let i = 0; i < qty; i++) {
-    bowls.push(normalizeBowlCustomization(source[i] || null));
+    bowls.push(normalizeBowlCustomization(source[i] || null, disabledToppings));
   }
   return bowls;
 }
@@ -653,19 +683,15 @@ function processOrder(data, menuConfig) {
         };
       }
 
-      const bowls = extractBowls(product);
-
-      // Ensure customer didn't explicitly pick a sold-out topping in "Chỉ ăn"
-      for (const bowl of bowls) {
-        if (bowl?.only?.length) {
-          const soldOutPicked = bowl.only.filter(t => disabledToppings.has(t));
-          if (soldOutPicked.length > 0) {
-            return {
-              error: `Topping "${soldOutPicked.join(", ")}" hiện đang tạm hết. Vui lòng chỉnh lại bát trước khi gửi đơn.`
-            };
-          }
-        }
+      // Check raw "only" selections BEFORE normalization so inverted "remove" never falsely triggers sold-out errors
+      const soldOutPicked = findSoldOutOnlyToppings(product, disabledToppings);
+      if (soldOutPicked.length > 0) {
+        return {
+          error: `Topping "${soldOutPicked.join(", ")}" hiện đang tạm hết. Vui lòng chỉnh lại bát trước khi gửi đơn.`
+        };
       }
+
+      const bowls = extractBowls(product, disabledToppings);
 
       const lineTotal = qty * group.price;
       subtotal += lineTotal;
