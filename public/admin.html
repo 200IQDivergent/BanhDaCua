@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quản Lý Thực Đơn — Bánh Đa Cua Cô Huệ</title>
+  <link rel="icon" href="/favicon_multi.ico" type="image/x-icon">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Lora:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- Login Screen -->
+  <section id="loginView" class="login-view">
+    <div class="login-card">
+      <div class="login-badge">Quản trị quán</div>
+      <h1 class="login-title">Bánh Đa Cua Cô Huệ</h1>
+      <p class="login-sub">Đăng nhập để bật/tắt món, topping và quản lý danh sách nước uống.</p>
+
+      <form id="loginForm" class="login-form">
+        <label class="field-label" for="adminPassword">Mật khẩu quản trị</label>
+        <input
+          id="adminPassword"
+          type="password"
+          class="text-input"
+          placeholder="Nhập mật khẩu trong file .env"
+          autocomplete="current-password"
+          required
+        >
+        <div id="loginError" class="form-error" hidden></div>
+        <button type="submit" id="loginBtn" class="btn-primary btn-full">Đăng nhập</button>
+      </form>
+
+      <a href="/?table=1" class="login-back">← Xem trang gọi món của khách</a>
+    </div>
+  </section>
+
+  <!-- Admin Dashboard -->
+  <div id="dashboardView" class="admin-shell" hidden>
+    <header class="admin-header">
+      <div class="admin-header-inner">
+        <div>
+          <h1 class="admin-title">Quản Lý Thực Đơn</h1>
+          <p class="admin-subtitle">Bánh Đa Cua Cô Huệ · Thay đổi áp dụng ngay trên trang gọi món</p>
+        </div>
+        <div class="admin-header-actions">
+          <a href="/?table=1" target="_blank" rel="noopener" class="btn-outline">Xem menu khách</a>
+          <button type="button" id="logoutBtn" class="btn-ghost">Đăng xuất</button>
+        </div>
+      </div>
+
+      <nav class="admin-tabs" aria-label="Khu vực quản trị">
+        <button type="button" class="admin-tab active" data-tab="foods">Đồ ăn &amp; Loại sợi</button>
+        <button type="button" class="admin-tab" data-tab="toppings">Topping &amp; Gia vị</button>
+        <button type="button" class="admin-tab" data-tab="drinks">Nước uống</button>
+      </nav>
+    </header>
+
+    <main class="admin-main">
+      <!-- TAB 1: FOODS & NOODLES -->
+      <section id="panel-foods" class="tab-panel">
+        <div class="panel-card">
+          <div class="panel-card-head">
+            <div>
+              <h2>Tắt / Mở nhanh theo loại sợi</h2>
+              <p>Tiện dùng khi quán tạm hết bánh đa trắng, bánh đa đỏ hoặc bún cho tất cả các món.</p>
+            </div>
+          </div>
+          <div id="quickNoodleGrid" class="quick-toggle-grid"></div>
+        </div>
+
+        <div class="section-heading">
+          <h2>Chi tiết từng món ăn</h2>
+          <span id="foodsStatusBadge" class="status-pill">Đang tải...</span>
+        </div>
+        <div id="foodCardsGrid" class="food-admin-grid"></div>
+      </section>
+
+      <!-- TAB 2: TOPPINGS & GIA VI -->
+      <section id="panel-toppings" class="tab-panel" hidden>
+        <div class="panel-card">
+          <div class="panel-card-head">
+            <div>
+              <h2>9 Loại Topping</h2>
+              <p>Tắt món nào thì khách sẽ thấy thông báo tạm hết và không chọn được vào mục "Chỉ ăn".</p>
+            </div>
+            <button type="button" id="enableAllToppingsBtn" class="btn-outline btn-sm">Mở lại tất cả</button>
+          </div>
+          <div id="toppingGrid" class="toggle-chip-grid"></div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-card-head">
+            <div>
+              <h2>Gia vị (Hành lá, Hành phi, Mì chính)</h2>
+              <p>Tạm tắt nếu quán hết hành hoặc mì chính.</p>
+            </div>
+          </div>
+          <div id="giaViGrid" class="toggle-chip-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: DRINKS -->
+      <section id="panel-drinks" class="tab-panel" hidden>
+        <div class="panel-card">
+          <div class="panel-card-head">
+            <div>
+              <h2>Thêm loại nước uống mới</h2>
+              <p>Thêm mới hoặc điều chỉnh giá trực tiếp — tự động cập nhật menu khách và phiếu gửi Discord.</p>
+            </div>
+          </div>
+
+          <form id="addDrinkForm" class="drink-form">
+            <div class="form-field">
+              <label class="field-label" for="newDrinkName">Tên đồ uống</label>
+              <input id="newDrinkName" type="text" class="text-input" placeholder="VD: Bò húc, Trà đá, 7Up..." maxlength="80" required>
+            </div>
+            <div class="form-field form-field-sm">
+              <label class="field-label" for="newDrinkPrice">Giá bán (đ)</label>
+              <input id="newDrinkPrice" type="number" class="text-input" placeholder="15000" min="0" step="1000" required>
+            </div>
+            <div class="form-field form-field-sm">
+              <label class="field-label" for="newDrinkCategory">Nhóm biểu tượng</label>
+              <select id="newDrinkCategory" class="text-input">
+                <option value="soda">Nước ngọt</option>
+                <option value="water">Nước lọc / suối</option>
+                <option value="herbal">Nước sâm / thảo mộc</option>
+                <option value="tea">Trà / nước vối</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="newDrinkPlaceholder">Gợi ý ô ghi chú</label>
+              <input id="newDrinkPlaceholder" type="text" class="text-input" placeholder="VD: thêm cốc đá, không lạnh..." maxlength="120">
+            </div>
+            <div class="form-field form-field-btn">
+              <button type="submit" class="btn-primary">+ Thêm nước</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="section-heading">
+          <h2>Danh sách nước uống hiện tại</h2>
+          <span id="drinksCountBadge" class="status-pill">0 loại</span>
+        </div>
+        <div id="drinkList" class="drink-admin-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

@@ -1,14 +1,11 @@
 {
-    "date":"2026-06-09",
-
-    "vouchers":[
-
-        {
-            "code":"COHUE-AAAAAA",
-
-            "gift":"Giảm 20%"
-        }
-
-    ]
-
+  "vouchers": [
+    {
+      "code": "COHUE-AAAAAA",
+      "gift": "Giảm 20%",
+      "discountType": "percent",
+      "discountValue": 20,
+      "expiresAt": "2026-12-31"
+    }
+  ]
 }
