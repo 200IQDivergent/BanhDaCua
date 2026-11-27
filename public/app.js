@@ -138,7 +138,7 @@
     : null;
 
   const state = {
-    maxTables: 50,
+    maxTables: 8,
     lastConfigSignature: "",
     menuConfig: {
       disabledGroups: new Set(),
