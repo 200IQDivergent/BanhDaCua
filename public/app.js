@@ -139,6 +139,7 @@
 
   const state = {
     maxTables: 50,
+    lastConfigSignature: "",
     menuConfig: {
       disabledGroups: new Set(),
       disabledVariants: new Set(),
@@ -302,31 +303,172 @@
   }
 
   // ---------------------------------------------------------
-  // 5. LIVE MENU CONFIG LOADER
+  // 5. LIVE MENU CONFIG LOADER & REALTIME SYNC (SSE)
   // ---------------------------------------------------------
-  async function loadLiveMenuConfig() {
+  function buildConfigSignature(cfg) {
+    return JSON.stringify({
+      maxTables: cfg.maxTables || state.maxTables,
+      disabledGroups: [...(cfg.disabledGroups || [])].sort(),
+      disabledVariants: [...(cfg.disabledVariants || [])].sort(),
+      disabledToppings: [...(cfg.disabledToppings || [])].sort(),
+      disabledGiaVi: [...(cfg.disabledGiaVi || [])].sort(),
+      drinks: (cfg.drinks || []).map(d => ({
+        id: d.id,
+        name: d.name,
+        price: d.price,
+        category: d.category,
+        placeholder: d.placeholder || "",
+        available: d.available !== false
+      }))
+    });
+  }
+
+  function applyLiveMenuConfig(cfg, { isRealtime = false } = {}) {
+    if (!cfg || typeof cfg !== "object") return;
+
+    const signature = buildConfigSignature(cfg);
+    if (isRealtime && signature === state.lastConfigSignature) {
+      return;
+    }
+
+    const previousDrinks = [...state.drinks];
+    state.lastConfigSignature = signature;
+
+    if (Number.isInteger(cfg.maxTables) && cfg.maxTables > 0) {
+      state.maxTables = cfg.maxTables;
+    }
+
+    state.menuConfig = {
+      disabledGroups: new Set(cfg.disabledGroups || []),
+      disabledVariants: new Set(cfg.disabledVariants || []),
+      disabledToppings: new Set(cfg.disabledToppings || []),
+      disabledGiaVi: new Set(cfg.disabledGiaVi || [])
+    };
+
+    if (Array.isArray(cfg.drinks)) {
+      state.drinks = cfg.drinks;
+    }
+
+    // Reconcile existing cart items if something just became sold out or removed
+    const removedItems = [];
+
+    for (const group of DISH_GROUPS) {
+      for (const v of group.variants) {
+        const qty = state.quantities[v.id] || 0;
+        if (qty > 0 && isVariantDisabled(v.id)) {
+          state.quantities[v.id] = 0;
+          state.bowls[v.id] = [];
+          removedItems.push(`${group.name} (${v.label})`);
+        } else if (Array.isArray(state.bowls[v.id])) {
+          // Strip newly disabled toppings from existing bowl drafts
+          for (const bowl of state.bowls[v.id]) {
+            if (bowl && Array.isArray(bowl.selected)) {
+              bowl.selected = bowl.selected.filter(k => !state.menuConfig.disabledToppings.has(k));
+            }
+          }
+        }
+      }
+    }
+
+    const newDrinkMap = new Map(state.drinks.map(d => [d.id, d]));
+    for (const oldDrink of previousDrinks) {
+      const qty = state.quantities[oldDrink.id] || 0;
+      const updated = newDrinkMap.get(oldDrink.id);
+      if (qty > 0 && (!updated || updated.available === false)) {
+        state.quantities[oldDrink.id] = 0;
+        delete state.drinkNotes[oldDrink.id];
+        removedItems.push(oldDrink.name);
+      }
+    }
+
+    // Re-render menu while preserving all valid selections & notes
+    renderTableHeader();
+    renderStockNotice();
+    renderDishSections();
+    for (const group of DISH_GROUPS) {
+      for (const v of group.variants) {
+        updateVariantUI(v.id);
+      }
+    }
+
+    renderDrinks();
+    for (const d of state.drinks) {
+      const noteInput = document.getElementById(`drinkNote_${d.id}`);
+      if (noteInput && state.drinkNotes[d.id]) {
+        noteInput.value = state.drinkNotes[d.id];
+      }
+      updateDrinkUI(d.id);
+    }
+
+    updateCartBar();
+
+    // Keep open modals synchronized live
+    const bowlModal = document.getElementById("bowlModal");
+    if (bowlModal && !bowlModal.hidden && state.modal.variantId) {
+      if (isVariantDisabled(state.modal.variantId)) {
+        closeModal("bowlModal");
+      } else {
+        for (const draft of state.modal.draftBowls) {
+          if (draft && Array.isArray(draft.selected)) {
+            draft.selected = draft.selected.filter(k => !state.menuConfig.disabledToppings.has(k));
+          }
+        }
+        renderBowlModal();
+      }
+    }
+
+    const reviewModal = document.getElementById("reviewModal");
+    if (reviewModal && !reviewModal.hidden) {
+      const { totalItems } = getTotals();
+      if (totalItems === 0) {
+        closeModal("reviewModal");
+      } else {
+        openReviewModal();
+      }
+    }
+
+    if (isRealtime) {
+      if (removedItems.length > 0) {
+        showToast(`Món bạn chọn vừa tạm hết: ${removedItems.join(", ")}`, "warning", 4200);
+      } else {
+        showToast("Thực đơn vừa được quán cập nhật", "default", 2200);
+      }
+    }
+  }
+
+  async function loadLiveMenuConfig({ isRealtime = false } = {}) {
     try {
       const res = await fetch("/api/menu-config", { cache: "no-store" });
       if (!res.ok) return;
       const cfg = await res.json();
-
-      if (Number.isInteger(cfg.maxTables) && cfg.maxTables > 0) {
-        state.maxTables = cfg.maxTables;
-      }
-
-      state.menuConfig = {
-        disabledGroups: new Set(cfg.disabledGroups || []),
-        disabledVariants: new Set(cfg.disabledVariants || []),
-        disabledToppings: new Set(cfg.disabledToppings || []),
-        disabledGiaVi: new Set(cfg.disabledGiaVi || [])
-      };
-
-      if (Array.isArray(cfg.drinks)) {
-        state.drinks = cfg.drinks;
-      }
+      applyLiveMenuConfig(cfg, { isRealtime });
     } catch (err) {
-      console.warn("Không thể tải /api/menu-config, dùng cấu hình mặc định:", err);
+      console.warn("Không thể tải /api/menu-config:", err);
     }
+  }
+
+  function connectMenuStream() {
+    if (typeof EventSource === "undefined") return;
+
+    const es = new EventSource("/api/menu-stream");
+    es.addEventListener("menu-update", event => {
+      try {
+        const cfg = JSON.parse(event.data);
+        applyLiveMenuConfig(cfg, { isRealtime: state.lastConfigSignature !== "" });
+      } catch (err) {
+        console.warn("Lỗi đọc dữ liệu realtime:", err);
+      }
+    });
+
+    // Fallback re-sync only when SSE stream is not open or after reconnecting online
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && es.readyState !== EventSource.OPEN) {
+        loadLiveMenuConfig({ isRealtime: true });
+      }
+    });
+    window.addEventListener("online", () => {
+      loadLiveMenuConfig({ isRealtime: true });
+    });
   }
 
   // ---------------------------------------------------------
@@ -703,12 +845,15 @@
       variantId,
       activeBowlIndex: 0,
       draftQty: initialQty,
-      draftBowls
+      draftBowls,
+      snapshotQty: currentQty,
+      snapshotBowls: clone(existingBowls)
     };
 
     document.getElementById("bowlModalTitle").textContent = `${info.groupName}`;
     document.getElementById("bowlModalSubtitle").textContent = `${info.label} · ${formatMoney(info.price)} / bát`;
 
+    syncDraftToLiveState();
     renderBowlModal();
     openModal("bowlModal");
   }
@@ -717,7 +862,7 @@
     renderBowlTabs();
     renderActiveBowlEditor();
     const saveBtn = document.getElementById("saveBowlModalBtn");
-    saveBtn.textContent = `Lưu (${state.modal.draftQty} bát)`;
+    saveBtn.textContent = `Xong (${state.modal.draftQty} bát)`;
   }
 
   function renderBowlTabs() {
@@ -855,13 +1000,16 @@
       <div class="editor-utils">
         <button type="button" class="util-btn" data-bowl-reset="1">Đặt lại Bát ${idx + 1}</button>
         ${state.modal.draftBowls.length > 1
+          ? `<button type="button" class="util-btn remove-bowl" data-bowl-remove="1">Xóa Bát ${idx + 1}</button>`
+          : ""}
+        ${state.modal.draftBowls.length > 1
           ? `<button type="button" class="util-btn copy-all" data-bowl-copy-all="1">Áp dụng cho cả ${state.modal.draftBowls.length} bát</button>`
           : ""}
       </div>
     `;
   }
 
-  function commitBowlModal() {
+  function syncDraftToLiveState() {
     const { variantId, draftQty, draftBowls } = state.modal;
     if (!variantId) return;
 
@@ -870,6 +1018,22 @@
 
     updateVariantUI(variantId);
     updateCartBar();
+  }
+
+  function commitBowlModal() {
+    syncDraftToLiveState();
+    closeModal("bowlModal");
+  }
+
+  function revertBowlModal() {
+    const { variantId, snapshotQty, snapshotBowls } = state.modal;
+    if (variantId) {
+      state.quantities[variantId] = snapshotQty || 0;
+      state.bowls[variantId] = clone(snapshotBowls || []);
+      ensureBowlArray(variantId, state.quantities[variantId]);
+      updateVariantUI(variantId);
+      updateCartBar();
+    }
     closeModal("bowlModal");
   }
 
@@ -1414,6 +1578,7 @@
         state.modal.draftBowls.push(createEmptyBowl());
         state.modal.draftQty = state.modal.draftBowls.length;
         state.modal.activeBowlIndex = state.modal.draftBowls.length - 1;
+        syncDraftToLiveState();
         renderBowlModal();
       }
     });
@@ -1429,6 +1594,7 @@
         if (draft.mode !== nextMode) {
           draft.mode = nextMode;
           if (nextMode === "default") draft.selected = [];
+          syncDraftToLiveState();
           renderBowlModal();
         }
         return;
@@ -1440,6 +1606,7 @@
         const idx = draft.selected.indexOf(key);
         if (idx >= 0) draft.selected.splice(idx, 1);
         else draft.selected.push(key);
+        syncDraftToLiveState();
         renderBowlModal();
         return;
       }
@@ -1450,6 +1617,7 @@
         const val = giaBtn.dataset.val;
         if (val === "Không") draft.giaVi[key] = "Không";
         else delete draft.giaVi[key];
+        syncDraftToLiveState();
         renderBowlModal();
         return;
       }
@@ -1461,20 +1629,34 @@
         if (!cur.toLowerCase().includes(phrase.toLowerCase())) {
           draft.note = cur ? `${cur}, ${phrase.toLowerCase()}` : phrase;
         }
+        syncDraftToLiveState();
         renderBowlModal();
         return;
       }
 
       if (e.target.closest("button[data-bowl-reset]")) {
         state.modal.draftBowls[state.modal.activeBowlIndex] = createEmptyBowl();
+        syncDraftToLiveState();
         renderBowlModal();
         showToast(`Đã đặt lại Bát ${state.modal.activeBowlIndex + 1} về mặc định`);
+        return;
+      }
+
+      if (e.target.closest("button[data-bowl-remove]") && state.modal.draftBowls.length > 1) {
+        const removedNum = state.modal.activeBowlIndex + 1;
+        state.modal.draftBowls.splice(state.modal.activeBowlIndex, 1);
+        state.modal.draftQty = state.modal.draftBowls.length;
+        state.modal.activeBowlIndex = Math.min(state.modal.activeBowlIndex, state.modal.draftBowls.length - 1);
+        syncDraftToLiveState();
+        renderBowlModal();
+        showToast(`Đã xóa Bát ${removedNum}`);
         return;
       }
 
       if (e.target.closest("button[data-bowl-copy-all]")) {
         const source = clone(draft);
         state.modal.draftBowls = state.modal.draftBowls.map(() => clone(source));
+        syncDraftToLiveState();
         renderBowlModal();
         showToast(`Đã áp dụng cho cả ${state.modal.draftBowls.length} bát`, "success");
       }
@@ -1485,13 +1667,14 @@
         const draft = state.modal.draftBowls[state.modal.activeBowlIndex];
         if (draft) {
           draft.note = e.target.value;
+          syncDraftToLiveState();
           renderBowlTabs();
         }
       }
     });
 
     document.getElementById("saveBowlModalBtn").addEventListener("click", commitBowlModal);
-    document.getElementById("cancelBowlBtn").addEventListener("click", () => closeModal("bowlModal"));
+    document.getElementById("cancelBowlBtn").addEventListener("click", revertBowlModal);
 
     document.querySelectorAll("[data-close]").forEach(btn => {
       btn.addEventListener("click", () => closeModal(btn.dataset.close));
@@ -1514,13 +1697,17 @@
 
   async function init() {
     bindEvents();
-    await loadLiveMenuConfig();
-    renderTableHeader();
-    renderStockNotice();
-    renderDishSections();
-    renderDrinks();
-    updateCartBar();
+    await loadLiveMenuConfig({ isRealtime: false });
+    if (!state.lastConfigSignature) {
+      // Fallback initial render if offline/config fetch failed
+      renderTableHeader();
+      renderStockNotice();
+      renderDishSections();
+      renderDrinks();
+      updateCartBar();
+    }
     setupCategoryScrollSpy();
+    connectMenuStream();
   }
 
   init();

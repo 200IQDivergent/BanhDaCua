@@ -13,8 +13,8 @@ const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 const DISCORD_WEBHOOK_USERNAME = process.env.DISCORD_WEBHOOK_USERNAME || "Bánh Đa Cua Cô Huệ";
 const DISCORD_WEBHOOK_AVATAR_URL = process.env.DISCORD_WEBHOOK_AVATAR_URL || "";
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
-if (!process.env.ADMIN_PASSWORD) {
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").trim() || "admin123";
+if (!(process.env.ADMIN_PASSWORD || "").trim()) {
   console.warn("⚠️ Chưa đặt ADMIN_PASSWORD trong .env — đang dùng mật khẩu mặc định 'admin123'.");
 }
 
@@ -829,6 +829,44 @@ app.get("/admin", (req, res) => {
 });
 
 // =========================================================
+// REALTIME SSE BROADCAST (Admin -> Ordering clients)
+// =========================================================
+
+const sseClients = new Set();
+const MAX_SSE_CLIENTS = 500;
+
+function getPublicMenuPayload(config = loadMenuConfig()) {
+  return JSON.stringify({
+    ...config,
+    maxTables: MAX_TABLES
+  });
+}
+
+function broadcastMenuConfig(config) {
+  if (sseClients.size === 0) return;
+  const frame = `event: menu-update\ndata: ${getPublicMenuPayload(config)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(frame);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+const sseHeartbeat = setInterval(() => {
+  if (sseClients.size === 0) return;
+  for (const res of sseClients) {
+    try {
+      res.write(": ping\n\n");
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}, 25000);
+sseHeartbeat.unref?.();
+
+// =========================================================
 // PUBLIC API ROUTES
 // =========================================================
 
@@ -837,6 +875,26 @@ app.get("/api/menu-config", (req, res) => {
   res.json({
     ...config,
     maxTables: MAX_TABLES
+  });
+});
+
+app.get("/api/menu-stream", (req, res) => {
+  if (sseClients.size >= MAX_SSE_CLIENTS) {
+    return res.status(503).end();
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  res.write(`retry: 3000\n`);
+  res.write(`event: menu-update\ndata: ${getPublicMenuPayload()}\n\n`);
+
+  sseClients.add(res);
+  req.on("close", () => {
+    sseClients.delete(res);
   });
 });
 
@@ -955,6 +1013,7 @@ app.get("/api/admin/config", requireAdmin, (req, res) => {
 app.put("/api/admin/config", requireAdmin, (req, res) => {
   try {
     const saved = saveMenuConfig(req.body);
+    broadcastMenuConfig(saved);
     return res.json({ ok: true, config: saved });
   } catch (error) {
     console.error("❌ Lỗi lưu menu-config.json:", error.message);

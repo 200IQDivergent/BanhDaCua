@@ -1600,6 +1600,16 @@ img {
   background: #FBE3DC;
 }
 
+.util-btn.remove-bowl {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.util-btn.remove-bowl:hover {
+  background: #FDE2E2;
+}
+
 /* =========================================================
    ORDER REVIEW RECEIPT
    ========================================================= */
